@@ -4,17 +4,10 @@ import type { Done, Job, Place } from './worker.ts';
 
 /* ---------- kumpulan worker ---------- */
 interface Waiting extends Job { done: (d: Done) => void }
-/** Beberapa tugas berjalan bersamaan di satu worker, karena sebagian besar waktunya habis menunggu unduhan. */
-const PER_LANE = 4;
-class Lane {
-  private queue: Waiting[] = []; private readonly busy = new Map<number, Waiting>(); private readonly w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-  constructor() {
-    this.w.onmessage = ({ data }: MessageEvent<Done>) => { const j = this.busy.get(data.id); this.busy.delete(data.id); j?.done(data); this.next(); };
-    this.w.onerror = () => { const lost = [...this.busy.values()]; this.busy.clear(); for (const j of lost) j.done({ id: j.id, error: 'Worker berhenti mendadak', bytes: 0, requests: 0, started: 0, ended: 0 }); this.next(); };
-  }
+class Lane { queue: Waiting[] = []; busy: Waiting | null = null; private readonly w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  constructor() { this.w.onmessage = ({ data }: MessageEvent<Done>) => { const j = this.busy!; this.busy = null; j.done(data); this.next(); }; this.w.onerror = () => { const j = this.busy; this.busy = null; j?.done({ id: j.id, error: 'Worker berhenti mendadak', bytes: 0, requests: 0, started: 0, ended: 0 }); this.next(); }; }
   push(j: Waiting) { this.queue.push(j); this.next(); }
-  drop(jobs: readonly Waiting[]) { this.queue = this.queue.filter((q) => !jobs.includes(q)); }
-  private next() { while (this.busy.size < PER_LANE && this.queue.length) { const j = this.queue.shift()!, { done, ...job } = j; void done; this.busy.set(j.id, j); this.w.postMessage(job); } }
+  private next() { if (this.busy || !this.queue.length) return; const { done, ...job } = this.busy = this.queue.shift()!; void done; this.w.postMessage(job); }
 }
 let lanes: Lane[] | null = null, serial = 0;
 /** Satu segmen selalu ke worker yang sama, supaya kolom yang sudah dibuka tidak diambil dan diurai lagi. */
@@ -35,7 +28,7 @@ export function pool(places: Place[], signal?: AbortSignal): Execute {
           if (d.started) keep({ ...root, id: hex(8), parent: root.id, name: 'pindai segmen', start: d.started, end: d.ended, bad: !!d.error, attrs: { segmen: places[i].key, baris: places[i].header.n, 'unduh.byte': d.bytes, 'unduh.permintaan': d.requests } }); fetched += d.bytes;
           if (signal?.aborted) return; if (d.error) { stop(); no(new Error(d.error)); return; } each(d.part); if (!--left) { signal?.removeEventListener('abort', cancel); ok(); }
         } }));
-        const stop = () => { for (const l of lanes ?? []) l.drop(jobs); signal?.removeEventListener('abort', cancel); }, cancel = () => { stop(); no(new DOMException('dibatalkan', 'AbortError')); };
+        const stop = () => { for (const l of lanes ?? []) l.queue = l.queue.filter((q) => !jobs.includes(q)); signal?.removeEventListener('abort', cancel); }, cancel = () => { stop(); no(new DOMException('dibatalkan', 'AbortError')); };
         if (signal?.aborted) { cancel(); return; } signal?.addEventListener('abort', cancel); for (const j of jobs) laneOf(j.place.key).push(j);
       });
     } catch (e) { bad = !(e instanceof DOMException); throw e; }
