@@ -2,6 +2,8 @@
 
 Pelacak permintaan untuk aplikasi yang terdiri dari banyak layanan. Telusur menerima jejak OpenTelemetry, menampilkannya sebagai peta panas, dan mencari apa yang membedakan permintaan lambat dari yang lain.
 
+Demo: https://telusur-ivory.vercel.app (tanpa daftar)
+
 ![Pilihan di peta panas dan atribut yang membedakannya](docs/telusur.webp)
 
 Halaman depannya membuka rekaman 24 jam dari Loket, penjual tiket fiktif: 61.588 jejak, 544.709 rentang, 9,1 MB. Datanya simulasi. Tiga gangguan ditanam di dalamnya, dan `test/analysis.test.ts` memeriksa bahwa penyebab ketiganya ditemukan dari data saja.
