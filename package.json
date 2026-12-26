@@ -1,0 +1,41 @@
+{
+  "name": "telusur",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "simulasi": "node simulation/build.ts",
+    "dev": "vite",
+    "build": "tsc && node simulation/build.ts && vite build",
+    "start": "node src/server/dev.ts",
+    "migrasi": "node src/server/migrate.ts",
+    "test": "node --test \"test/*.test.ts\"",
+    "ukur": "node test/ukur.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@fontsource-variable/recursive": "^6.0.0",
+    "@vercel/functions": "^4.0.8",
+    "hono": "^5.0.6",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@opentelemetry/api": "1.9",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.223.3",
+    "@opentelemetry/exporter-trace-otlp-proto": "^0.223.3",
+    "@opentelemetry/resources": "^2.12.2",
+    "@opentelemetry/sdk-trace-node": "^2.12.2",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "5.9",
+    "vite": "^8.4.6"
+  }
+}
