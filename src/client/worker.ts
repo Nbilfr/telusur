@@ -5,7 +5,9 @@ export interface Place { key: string; url: string; base: number; auth: string; h
 export interface Job { id: number; place: Place; task: Task; sets: string[][] }
 export interface Done { id: number; part?: unknown; error?: string; bytes: number; requests: number; started: number; ended: number }
 
-const open = new Map<string, Segment>(); let bytes = 0, requests = 0;
+const open = new Map<string, Segment>();
+// Yang sudah diunduh tapi belum dilaporkan. Tugas di sini tumpang tindih, jadi laporannya per balasan, bukan per tugas.
+let bytes = 0, requests = 0;
 async function range(p: Place, from: number, to: number) {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -17,7 +19,7 @@ async function range(p: Place, from: number, to: number) {
   }
 }
 self.onmessage = async ({ data }: MessageEvent<Job>) => {
-  const { id, place, task, sets } = data, started = performance.timeOrigin + performance.now(), b0 = bytes, r0 = requests, reply = (d: Partial<Done>) => self.postMessage({ id, bytes: bytes - b0, requests: requests - r0, started, ended: performance.timeOrigin + performance.now(), ...d });
+  const { id, place, task, sets } = data, started = performance.timeOrigin + performance.now(), reply = (d: Partial<Done>) => { self.postMessage({ id, bytes, requests, started, ended: performance.timeOrigin + performance.now(), ...d }); bytes = 0; requests = 0; };
   try { let s = open.get(place.key); if (!s) open.set(place.key, s = new Segment(place.key, place.header, (a, b) => range(place, a, b))); reply({ part: await work(s, task, sets.map((x) => new Set(x))) }); }
   catch (e) { reply({ error: e instanceof Error ? e.message : String(e) }); }
 };

@@ -127,7 +127,7 @@ export class Segment {
       }
       i = j;
     }
-    await Promise.all(want.map(async (c) => { if (!this.ready.has(c.name)) this.ready.set(c.name, this.decode(c, await this.raw.get(c.name)!)); }));
+    await Promise.all(want.map(async (c) => { if (this.ready.has(c.name)) return; const b = await this.raw.get(c.name)!; if (!this.ready.has(c.name)) this.ready.set(c.name, this.decode(c, b)); }));
   }
 
   private decode(c: Column, b: Uint8Array): unknown {
