@@ -1,11 +1,17 @@
+import { context } from '@opentelemetry/api';
 import { Hono, type Context } from 'hono';
+import { routePath } from 'hono/route';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { parse, QueryError } from '../engine/language.ts';
 import { BadPayload, decodeJson, decodeProto, protoReply } from '../engine/otlp.ts';
-import { checkCondition, LIMITS, Refused, type Store } from './store.ts';
+import { PUBLIC_ID } from '../public.ts';
+import type { Identify } from './identity.ts';
+import { checkCondition, limitsOf, Refused, type Store } from './store.ts';
+import type { Telemetry } from './telemetry.ts';
+import { watched } from './watch.ts';
 
-export interface Options { store: Store; clientIp: (c: Context) => string; salt: string; later: (work: Promise<unknown>) => void }
+export interface Options { store: Store; clientIp: (c: Context) => string; salt: string; later: (work: Promise<unknown>) => void; identify?: Identify; telemetry?: Telemetry }
 const MAX_BODY = 4_000_000, MAX_OPEN = 16_000_000, MAX_SLICE = 4_000_000;
 
 /** Membuka gzip dengan batas, supaya kiriman kecil tidak bisa mengembang memenuhi memori. */
@@ -21,8 +27,14 @@ const Ask = z.strictObject({ kueri: z.string().max(2000), dari: z.number().int()
 async function read<T>(c: Context, schema: z.ZodType<T>) { let raw: unknown; try { raw = await c.req.json(); } catch { throw new Refused(400, 'Isi permintaan bukan JSON yang sah'); } const r = schema.safeParse(raw); if (!r.success) throw new Refused(400, `Isian tidak sah: ${r.error.issues[0].path.join('.') || 'isi'}`); return r.data; }
 const bearer = (c: Context) => /^Bearer (\S{10,80})$/.exec(c.req.header('authorization') ?? '')?.[1] ?? '';
 
-export function createApp({ store, clientIp, salt, later }: Options) {
+const identityToken = (c: Context) => /^Bearer ([\w-]{10,}\.[\w-]{20,3000}\.[\w-]{40,1000})$/.exec(c.req.header('authorization') ?? '')?.[1];
+
+export function createApp({ store, clientIp, salt, later, identify, telemetry }: Options) {
   const app = new Hono<{ Variables: { project: string; name: string } }>(), who = (c: Context, what: string) => `${what}:${salt}:${clientIp(c)}`;
+  if (telemetry) app.use('*', async (c, next) => {
+    if (!watched(c.req.path)) return next(); const request = telemetry.start(c.req.method);
+    try { await (request.context ? context.with(request.context, next) : next()); } finally { const route = routePath(c, -1); request.end(route.includes('*') ? undefined : route, c.res.status); }
+  });
   app.use('*', bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ message: 'Isi permintaan terlalu besar' }, 413) }));
   app.use('/api/*', async (c, next) => { await next(); if (!c.res.headers.has('Cache-Control')) c.res.headers.set('Cache-Control', 'no-store'); });
 
@@ -31,10 +43,15 @@ export function createApp({ store, clientIp, salt, later }: Options) {
   const cors = (c: Context) => { c.header('Access-Control-Allow-Origin', '*'); c.header('Access-Control-Expose-Headers', 'Retry-After'); };
   app.options('/api/v1/traces', (c) => { cors(c); c.header('Access-Control-Allow-Methods', 'POST'); c.header('Access-Control-Allow-Headers', 'authorization, content-type, content-encoding'); c.header('Access-Control-Max-Age', '86400'); return c.body(null, 204); });
   app.post('/api/v1/traces', async (c) => {
-    cors(c); const project = await store.sender(bearer(c)); await store.quota(`kirim:${project}`, 600, 60);
+    cors(c); const token = identityToken(c); let project: string, sender: string | null = null;
+    if (token) { sender = (await identify?.(c.req.header('x-vercel-oidc-token'), token)) ?? null; if (!sender) throw new Refused(403, 'Identitas pengirim tidak dikenal'); project = PUBLIC_ID; } else project = await store.sender(bearer(c));
+    await store.quota(`kirim:${project}`, 600, 60);
     const type = (c.req.header('content-type') ?? '').split(';')[0].trim(), proto = type === 'application/x-protobuf'; if (!proto && type !== 'application/json') return c.json({ message: 'Content-Type harus application/json atau application/x-protobuf' }, 415);
     let body: Uint8Array = new Uint8Array(await c.req.arrayBuffer()); const enc = c.req.header('content-encoding'); if (enc === 'gzip') body = await unzip(body); else if (enc && enc !== 'identity') return c.json({ message: 'Content-Encoding hanya mendukung gzip' }, 415);
-    const r = await store.ingest(project, body, proto ? decodeProto(body) : decodeJson(new TextDecoder().decode(body)));
+    const decoded = proto ? decodeProto(body) : decodeJson(new TextDecoder().decode(body));
+    // Nama layanan diambil dari token, bukan dari isi kirimannya.
+    if (sender) for (const s of decoded.spans) s.attrs.layanan = sender;
+    const r = await store.ingest(project, body, decoded);
     if (!r.repeated && r.accepted) later(store.maintain(project)); if (r.repeated) c.header('Telusur-Diulang', '1');
     if (proto) return c.body(protoReply(r.rejected, r.reason) as Uint8Array<ArrayBuffer>, 200, { 'Content-Type': 'application/x-protobuf' });
     return c.json(r.rejected ? { partialSuccess: { rejectedSpans: String(r.rejected), errorMessage: r.reason } } : {});
@@ -42,9 +59,9 @@ export function createApp({ store, clientIp, salt, later }: Options) {
 
   /* ---------- proyek ---------- */
   app.post('/api/proyek', async (c) => { const { nama } = await read(c, Project); await store.quota(who(c, 'proyek'), 5, 3600); return c.json(await store.create(nama), 201); });
-  app.use('/api/proyek/:id/*', async (c, next) => { const id = c.req.param('id'); if (!/^[0-9a-f]{12}$/.test(id)) throw new Refused(403, 'Kunci tidak cocok dengan proyek ini'); await store.quota(who(c, 'buka'), 1200, 60); c.set('name', await store.authorize(id, bearer(c))); c.set('project', id); await next(); });
+  app.use('/api/proyek/:id/*', async (c, next) => { const id = c.req.param('id'); if (!/^[0-9a-f]{12}$/.test(id)) throw new Refused(403, 'Kunci tidak cocok dengan proyek ini'); await store.quota(who(c, 'buka'), 1200, 60); c.set('name', id === PUBLIC_ID && c.req.method === 'GET' ? await store.publicName() : await store.authorize(id, bearer(c))); c.set('project', id); await next(); });
   app.get('/api/proyek/:id/isi', async (c) => {
-    const p = c.var.project, [segments, slos, alarms] = await Promise.all([store.list(p), store.slos(p), store.history(p)]), body = JSON.stringify({ name: c.var.name, segments, slos, alarms: alarms.map((a) => ({ ...a, from: new Date(a.from).getTime() * 1000, to: a.to && new Date(a.to).getTime() * 1000 })), retention: LIMITS.retention });
+    const p = c.var.project, [segments, slos, alarms] = await Promise.all([store.list(p), store.slos(p), store.history(p)]), body = JSON.stringify({ name: c.var.name, segments, slos, alarms: alarms.map((a) => ({ ...a, from: new Date(a.from).getTime() * 1000, to: a.to && new Date(a.to).getTime() * 1000 })), retention: limitsOf(p).retention });
     const tag = `"${Buffer.from(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(body))).toString('base64url')}"`; c.header('ETag', tag); if (c.req.header('if-none-match')?.replace(/^W\//, '') === tag) return c.body(null, 304); return c.body(body, 200, { 'Content-Type': 'application/json' });
   });
   app.get('/api/proyek/:id/segmen/:key', async (c) => {

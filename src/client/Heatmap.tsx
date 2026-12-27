@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { HEAT_ROWS, PER_DECADE, rowStart, type Heat, type Range } from '../engine/run.ts';
-import type { Case } from './data.ts';
 import { clock, count, day, duration, ticks } from './format.ts';
 import type { Box } from './state.ts';
 
-export const LEFT = 58, CELL = 5, HEIGHT = 300;
+export const LEFT = 58, HEIGHT = 300;
+/** Data yang sedikit digambar dengan kotak lebih besar, supaya satu permintaan pun terlihat. */
+export const cellFor = (spans: number) => (spans < 2000 ? 10 : spans < 20_000 ? 7 : 5);
 /** Satu rona dari kertas ke tinta. Permintaan gagal menggeser warna ke merah menurut porsinya. */
 const INK = [[205, 226, 217], [132, 187, 174], [54, 133, 125], [17, 78, 78], [8, 34, 37]], RED = [[244, 201, 186], [236, 146, 118], [214, 82, 52], [165, 39, 22], [92, 16, 12]];
 const ramp = (r: number[][], v: number) => { const x = Math.min(.9999, Math.max(0, v)) * (r.length - 1), i = Math.floor(x), f = x - i; return r[i].map((c, k) => c + (r[i + 1][k] - c) * f); };
 
-interface Props { heat: Heat | null; range: Range; width: number; box: Box | null; zone?: string; cases: Case[]; busy: boolean; onBox: (b: Box | null) => void; onZoom: (r: Range) => void }
-export function Heatmap({ heat, range, width, box, zone, cases, busy, onBox, onZoom }: Props) {
+interface Props { heat: Heat | null; range: Range; width: number; box: Box | null; zone?: string; busy: boolean; onBox: (b: Box | null) => void; }
+export function Heatmap({ heat, range, width, box, zone, busy, onBox }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null), [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null), [over, setOver] = useState<{ x: number; y: number } | null>(null), w = Math.max(1, width - LEFT);
   /** Hanya rentang durasi yang berisi data yang digambar, dibulatkan ke kelipatan sepuluh. */
   const [lo, hi] = useMemo(() => { let a = HEAT_ROWS, b = 0; heat?.all.forEach((n, i) => { if (n) { const r = i % HEAT_ROWS; if (r < a) a = r; if (r > b) b = r; } }); if (box) { a = Math.min(a, Math.log10(box.d0 / 10) * PER_DECADE); } if (a > b) return [12, 60]; const l = Math.max(0, Math.floor(a / 6) * 6), h = Math.min(HEAT_ROWS, Math.ceil((b + 1) / 6) * 6); return h - l < 24 ? [Math.max(0, h - 24), Math.max(24, h)] : [l, h]; }, [heat, box]);
@@ -30,10 +31,10 @@ export function Heatmap({ heat, range, width, box, zone, cases, busy, onBox, onZ
     <div className="plot" style={{ height: HEIGHT }} onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); const p = point(e); setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y }); }} onPointerMove={(e) => { const p = point(e); setOver(e.pointerType === 'mouse' ? p : null); if (drag) setDrag({ ...drag, x1: p.x, y1: p.y }); }} onPointerUp={finish} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setOver(null)}>
       {decades.map((i) => <i key={i} className="h" style={{ top: Y(10 ** (i + 1)) }} />)}{marks.map((t) => <i key={t} className="v" style={{ left: X(t) }} />)}
       <canvas ref={canvas} role="img" aria-label="Peta panas lama permintaan menurut waktu. Isi yang sama tersedia di tabel hasil." />
+      {!heat ? <p className="note">Mengambil jejak…</p> : !busy && !heat.all.some(Boolean) && <p className="note">Tidak ada permintaan yang cocok dalam rentang waktu ini. Pilih rentang yang lebih panjang atau longgarkan kuerinya.</p>}
       {shape && <div className={`pick${drag ? ' live' : ''}`} style={shape} />}
       {cell && cell.n > 0 && over && <div className="tip" style={{ left: Math.min(over.x + 14, w - 190), top: over.y > HEIGHT - 90 ? over.y - 84 : over.y + 14 }}><b>{count(cell.n)} rentang</b><span>{clock(cell.t, zone, true)}</span><span>{duration(cell.a)} – {duration(cell.b)}</span>{cell.bad > 0 && <span className="err">{count(cell.bad)} galat</span>}</div>}
     </div>
-    <div className="axis" aria-hidden="true">{marks.map((t) => <span key={t} style={{ left: X(t) }}>{long ? `${day(t, zone)} ${clock(t, zone)}` : clock(t, zone, range.to - range.from < 300e6)}</span>)}</div>
-    {cases.length > 0 && <div className="cases">{cases.map((c) => { const l = Math.max(0, X(c.from)), r = Math.min(w, X(c.to)); return r > l ? <button key={c.id} style={{ left: l, width: Math.max(8, r - l) }} title={c.title} aria-label={`Perbesar gangguan: ${c.title}`} onClick={() => onZoom({ from: c.from - 30 * 60e6, to: c.to + 30 * 60e6 })} /> : null; })}</div>}
+    <div className="axis" aria-hidden="true">{marks.filter((t) => X(t) < w - (long ? 84 : 40)).map((t) => <span key={t} style={{ left: X(t) }}>{long ? `${day(t, zone)} ${clock(t, zone)}` : clock(t, zone, range.to - range.from < 300e6)}</span>)}</div>
   </figure>;
 }

@@ -6,7 +6,7 @@ import { OTLPTraceExporter as Json } from '@opentelemetry/exporter-trace-otlp-ht
 import { OTLPTraceExporter as Proto } from '@opentelemetry/exporter-trace-otlp-proto';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { BasicTracerProvider, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-node';
-import { random } from '../simulation/system.ts';
+import { random } from './fixture.ts';
 import { BadPayload, decodeJson, decodeProto, type Decoded } from '../src/engine/otlp.ts';
 
 test('SDK OpenTelemetry resmi terbaca sama lewat JSON dan protobuf', async () => {

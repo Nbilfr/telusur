@@ -11,9 +11,15 @@ import { both, parse } from '../engine/language.ts';
 import type { Decoded } from '../engine/otlp.ts';
 import { encodeSegment, readHeader, Segment, type Header, type Span } from '../engine/segment.ts';
 import { alarms, RULES } from '../engine/slo.ts';
+import { PUBLIC_ID } from '../public.ts';
 import type { Db, Sql } from './db.ts';
 
 export const LIMITS = { perDay: 200_000, retention: 3 * 86400e6, future: 600e6, slos: 10, merge: 40_000, fanIn: 32, grace: '10 minutes', idle: '30 days' };
+/** Situs yang dipantau sepi pengunjung, jadi jejaknya disimpan lebih lama. Jatah hariannya lebih kecil karena siapa pun bisa memicunya. */
+const PUBLIC = { perDay: 50_000, retention: 14 * 86400e6 };
+export const limitsOf = (project: string) => (project === PUBLIC_ID ? PUBLIC : { perDay: LIMITS.perDay, retention: LIMITS.retention });
+/** Isian yang boleh tampil untuk umum. Yang lain dibuang, walaupun pengirimnya dikenal. */
+const PUBLIC_FIELDS = new Set(['layanan', 'lingkungan', 'nama', 'status', 'jenis', 'http.metode', 'http.rute', 'http.kode', 'db.system.name', 'db.operation.name', 'db.collection.name', 'error.type']);
 export class Refused extends Error { readonly status: 400 | 403 | 404 | 409 | 413 | 429; readonly retry?: number; constructor(status: Refused['status'], message: string, retry?: number) { super(message); this.status = status; this.retry = retry; } }
 const sha = (s: string | Uint8Array) => createHash('sha256').update(s).digest();
 const token = (prefix: string) => prefix + randomBytes(20).toString('base64url');
@@ -35,6 +41,7 @@ export class Store {
     const id = randomBytes(6).toString('hex'), send = token('tk_'), open = token('tb_');
     await this.db.query('insert into proyek (id, nama, kunci_kirim, kunci_buka) values ($1, $2, $3, $4)', [id, name, sha(send), sha(open)]); return { id, send, open };
   }
+  async publicName() { const [p] = await this.db.query<{ nama: string }>('select nama from proyek where id = $1', [PUBLIC_ID]); if (!p) throw new Refused(404, 'Skema belum dipasang'); return p.nama; }
   async authorize(id: string, key: string) {
     const [p] = await this.db.query<{ nama: string; kunci_buka: Uint8Array }>('select nama, kunci_buka from proyek where id = $1', [id]);
     // Proyek yang tidak ada dan kunci yang salah dijawab sama, supaya id proyek tidak bisa ditebak-tebak.
@@ -45,14 +52,14 @@ export class Store {
 
   /** Kiriman yang diulang klien (misalnya karena jawaban sebelumnya hilang di jaringan) dijawab sama dan tidak disimpan dua kali. */
   async ingest(project: string, body: Uint8Array, d: Decoded): Promise<{ accepted: number; rejected: number; reason: string; repeated: boolean }> {
-    const digest = sha(body), now = this.now(), fresh = d.spans.filter((s) => s.start > now - LIMITS.retention && s.start < now + LIMITS.future), old = d.spans.length - fresh.length, rejected = d.rejected + old, reason = d.reason || (old ? 'Waktu rentang di luar masa simpan 3 hari' : '');
+    const { retention, perDay } = limitsOf(project), digest = sha(body), now = this.now(), fresh = (project === PUBLIC_ID ? d.spans.map((s) => ({ ...s, attrs: Object.fromEntries(Object.entries(s.attrs).filter(([k]) => PUBLIC_FIELDS.has(k))) })) : d.spans).filter((s) => s.start > now - retention && s.start < now + LIMITS.future), old = d.spans.length - fresh.length, rejected = d.rejected + old, reason = d.reason || (old ? `Waktu rentang di luar masa simpan ${retention / 86400e6} hari` : '');
     const packed = fresh.length ? await encodeSegment(fresh) : null;
     return this.db.transaction(async (tx) => {
       const first = await tx.query('insert into kiriman (proyek, sidik, diterima, ditolak, alasan) values ($1, $2, $3, $4, $5) on conflict do nothing returning 1', [project, digest, fresh.length, rejected, reason]);
       if (!first.length) { const [k] = await tx.query<{ diterima: number; ditolak: number; alasan: string }>('select diterima, ditolak, alasan from kiriman where proyek = $1 and sidik = $2', [project, digest]); return { accepted: k?.diterima ?? 0, rejected: k?.ditolak ?? 0, reason: k?.alasan ?? '', repeated: true }; }
       if (packed) {
         const [u] = await tx.query<{ baris: number }>('insert into pemakaian values ($1, current_date, $2) on conflict (proyek, hari) do update set baris = pemakaian.baris + excluded.baris returning baris', [project, fresh.length]);
-        if (u.baris > LIMITS.perDay) throw new Refused(429, `Jatah ${LIMITS.perDay.toLocaleString('id-ID')} rentang per hari sudah habis`, 3600);
+        if (u.baris > perDay) throw new Refused(429, `Jatah ${perDay.toLocaleString('id-ID')} rentang per hari sudah habis`, 3600);
         await this.write(tx, project, packed);
       }
       return { accepted: fresh.length, rejected, reason, repeated: false };
@@ -60,7 +67,7 @@ export class Store {
   }
   private async write(tx: Sql, project: string, { header, bytes }: { header: Header; bytes: Uint8Array }) { await tx.query('insert into segmen (proyek, kepala, awal, akhir, baris, ukuran, isi) values ($1, $2, $3, $4, $5, $6, $7)', [project, JSON.stringify({ base: readHeader(bytes).base, header }), Math.floor(header.t0), Math.ceil(header.t1), header.n, bytes.length, bytes]); }
 
-  async list(project: string): Promise<Listed[]> { return (await this.db.query<SegmentRow>('select id::text, kepala, baris from segmen where proyek = $1 and diganti is null and akhir > $2 order by awal, id', [project, Math.floor(this.now() - LIMITS.retention)])).map((r) => ({ key: r.id, ...r.kepala })); }
+  async list(project: string): Promise<Listed[]> { return (await this.db.query<SegmentRow>('select id::text, kepala, baris from segmen where proyek = $1 and diganti is null and akhir > $2 order by awal, id', [project, Math.floor(this.now() - limitsOf(project).retention)])).map((r) => ({ key: r.id, ...r.kepala })); }
   /** Potongan [from, to) dari sebuah segmen. Kolom isi disimpan tanpa kompresi supaya PostgreSQL hanya membaca halaman yang perlu. */
   async slice(project: string, key: string, from: number, to: number) {
     const [r] = await this.db.query<{ isi: Uint8Array; ukuran: number }>('select substring(isi from $3::int + 1 for $4::int) as isi, ukuran from segmen where id = $2::bigint and proyek = $1', [project, key, from, Math.max(0, to - from)]);
@@ -83,9 +90,9 @@ export class Store {
     const [turn] = await this.db.query<{ kecil: number }>(`update proyek set dirapikan = now() where id = $1 and dirapikan < now() - interval '20 seconds' returning (select count(*)::int from segmen where proyek = $1 and diganti is null and baris < $2) as kecil`, [project, LIMITS.merge / 2]);
     if (turn) {
       if (turn.kecil >= 8) for (let i = 0; i < 4 && (await this.compact(project)) === LIMITS.fanIn; i++);
-      await this.db.query(`delete from segmen where proyek = $1 and (diganti < now() - $2::interval or akhir < $3)`, [project, LIMITS.grace, Math.floor(this.now() - LIMITS.retention)]);
+      await this.db.query(`delete from segmen where proyek = $1 and (diganti < now() - $2::interval or akhir < $3)`, [project, LIMITS.grace, Math.floor(this.now() - limitsOf(project).retention)]);
       await this.db.query(`delete from kiriman where proyek = $1 and waktu < now() - interval '1 day'`, [project]); await this.db.query(`delete from jatah where jendela < now() - interval '1 day'`);
-      await this.db.query(`delete from proyek p where dibuat < now() - $1::interval and not exists (select 1 from pemakaian u where u.proyek = p.id and u.hari > current_date - $1::interval)`, [LIMITS.idle]);
+      await this.db.query(`delete from proyek p where p.id <> $2 and dibuat < now() - $1::interval and not exists (select 1 from pemakaian u where u.proyek = p.id and u.hari > current_date - $1::interval)`, [LIMITS.idle, PUBLIC_ID]);
     }
     const [judge] = await this.db.query(`update proyek set dinilai = now() where id = $1 and dinilai < now() - interval '30 seconds' returning 1 as x`, [project]); if (judge) await this.judge(project);
   }

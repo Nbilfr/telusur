@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { random } from '../simulation/system.ts';
+import { random } from './fixture.ts';
 import { Database, local } from '../src/engine/database.ts';
 import { parse, print, printQuery, QueryError, traceParts, type Expr, type Query } from '../src/engine/language.ts';
 import { matches, possible, rowOf, HEAT_ROWS } from '../src/engine/run.ts';

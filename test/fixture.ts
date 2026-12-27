@@ -1,8 +1,8 @@
 /**
- * Simulasi Loket, penjual tiket konser fiktif, selama 24 jam.
+ * Data uji untuk mesin analisis. Hanya dipakai tes, tidak pernah ikut ke aplikasi.
  *
- * Tiga gangguan sengaja ditanam. Penyebabnya tertulis di INCIDENTS, dan tes memeriksa apakah mesin analisis
- * menemukannya sendiri dari datanya. Semua angka acak berasal dari benih tetap, jadi hasilnya selalu sama.
+ * Tiga gangguan sengaja ditanam di lalu lintas buatan selama 24 jam. Penyebabnya tertulis di INCIDENTS, dan tes
+ * memeriksa apakah mesinnya menemukan sendiri penyebab itu. Benih acaknya tetap, jadi hasilnya selalu sama.
  */
 import type { Span, Value } from '../src/engine/segment.ts';
 

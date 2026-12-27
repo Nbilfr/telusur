@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
-import { INCIDENTS, random, simulate, START } from '../simulation/system.ts';
+import { INCIDENTS, random, simulate, START } from './fixture.ts';
 import { Database, local } from '../src/engine/database.ts';
 import { parse } from '../src/engine/language.ts';
 import { encodeSegment, openSegment, type Segment, type Span } from '../src/engine/segment.ts';

@@ -1,4 +1,6 @@
-/** Dijalankan berulang tanpa akibat. Pernyataan dipisah titik koma. */
+import { PUBLIC_ID } from '../public.ts';
+
+/** Dijalankan berulang tanpa akibat. Pernyataan dipisah titik koma. Kunci proyek publik adalah sidik dari nilai acak yang langsung dibuang, jadi tidak ada yang memegangnya. */
 export const SCHEMA = `
 create table if not exists proyek (
   id text primary key, nama text not null check (length(nama) between 1 and 60),
@@ -23,5 +25,7 @@ create table if not exists alarm (
   janji bigint not null references janji on delete cascade, tingkat text not null, mulai timestamptz not null, selesai timestamptz, puncak double precision not null, primary key (janji, tingkat, mulai)
 );
 create unique index if not exists alarm_menyala on alarm (janji, tingkat) where selesai is null;
-create table if not exists jatah (kunci bytea not null, jendela timestamptz not null, pakai int not null, primary key (kunci, jendela))
+create table if not exists jatah (kunci bytea not null, jendela timestamptz not null, pakai int not null, primary key (kunci, jendela));
+insert into proyek (id, nama, kunci_kirim, kunci_buka) values ('${PUBLIC_ID}', 'Situs yang dipantau', sha256(gen_random_uuid()::text::bytea), sha256(gen_random_uuid()::text::bytea)) on conflict (id) do nothing;
+insert into janji (proyek, nama, syarat, gagal, target) select '${PUBLIC_ID}', nama, 'akar = true', gagal, target from (values (1, 'Dijawab tanpa galat server', 'status = galat', 0.99::float8), (2, 'Dijawab dalam 1 detik', 'durasi > 1s', 0.9::float8)) as j (urutan, nama, gagal, target) where not exists (select 1 from janji where proyek = '${PUBLIC_ID}') order by urutan
 `;

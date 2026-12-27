@@ -1,4 +1,5 @@
 import { Database, type Execute, type Task } from '../engine/database.ts';
+import { PUBLIC_ID } from '../public.ts';
 import type { Listed, Slo } from '../server/store.ts';
 import type { Done, Job, Place } from './worker.ts';
 
@@ -37,23 +38,18 @@ export function pool(places: Place[], signal?: AbortSignal): Execute {
 }
 
 /* ---------- sumber data ---------- */
-export interface Case { id: string; from: number; to: number; route: string; title: string }
 export interface AlarmRow { slo: string; level: 'segera' | 'periksa'; from: number; to: number | null; peak: number }
-export interface Source { kind: 'demo' | 'proyek'; id: string; name: string; from: number; to: number; zone: string | undefined; places: Place[]; cases: Case[]; slos: Slo[]; alarms: AlarmRow[] }
+export interface Source { kind: 'umum' | 'proyek'; id: string; name: string; from: number; to: number; zone: string | undefined; places: Place[]; slos: Slo[]; alarms: AlarmRow[] }
 export const database = (s: Source, signal?: AbortSignal) => new Database(s.places.map((p) => p.header), pool(s.places, signal));
 
 export async function api<T>(path: string, key = '', init: RequestInit = {}): Promise<T> {
   let r: Response; try { r = await fetch(`/api${path}`, { ...init, headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...init.headers } }); } catch { throw new Error('Server tidak bisa dihubungi'); }
   if (!r.ok) throw new Error(((await r.json().catch(() => null)) as { message?: string } | null)?.message ?? `Server menjawab ${r.status}`); return (r.status === 204 ? undefined : await r.json()) as T;
 }
-export async function demo(): Promise<Source> {
-  const r = await fetch('/demo/daftar.json'); if (!r.ok) throw new Error('Rekaman contoh gagal dimuat'); const d = (await r.json()) as { from: number; to: number; incidents: Case[]; segments: Listed[] };
-  return { kind: 'demo', id: 'demo', name: 'Loket, penjual tiket (simulasi)', from: d.from, to: d.to, zone: 'Asia/Jakarta', cases: d.incidents, alarms: [], places: d.segments.map((s) => ({ ...s, url: `/demo/${s.key}.tls`, auth: '' })),
-    slos: [{ id: 'a', name: 'Pesanan diterima', where: 'akar = true dan nama = "POST /pesanan"', bad: 'status = galat', target: .995 }, { id: 'b', name: 'Halaman acara terbuka', where: 'akar = true dan nama = "GET /acara/:id"', bad: 'status = galat', target: .995 }, { id: 'c', name: 'Pembayaran di bawah 2 detik', where: 'akar = true dan nama = "POST /pembayaran"', bad: 'status = galat atau durasi > 2s', target: .995 }] };
-}
-export async function project(id: string, key: string): Promise<Source> {
-  const d = await api<{ name: string; segments: Listed[]; slos: Slo[]; alarms: AlarmRow[]; retention: number }>(`/proyek/${id}/isi`, key), now = Date.now() * 1000;
-  return { kind: 'proyek', id, name: d.name, from: now - d.retention, to: now, zone: undefined, cases: [], slos: d.slos, alarms: d.alarms, places: d.segments.map((s) => ({ ...s, key: `${id}-${s.key}`, url: `/api/proyek/${id}/segmen/${s.key}`, auth: key })) };
+/** Tanpa id berarti proyek publik: situs yang dipantau, yang bisa dibaca tanpa kunci. */
+export async function load(id: string, key: string): Promise<Source> {
+  const at = id || PUBLIC_ID, d = await api<{ name: string; segments: Listed[]; slos: Slo[]; alarms: AlarmRow[]; retention: number }>(`/proyek/${at}/isi`, key), now = Date.now() * 1000;
+  return { kind: at === PUBLIC_ID ? 'umum' : 'proyek', id: at, name: d.name, from: now - d.retention, to: now, zone: undefined, slos: d.slos, alarms: d.alarms, places: d.segments.map((s) => ({ ...s, key: `${at}-${s.key}`, url: `/api/proyek/${at}/segmen/${s.key}`, auth: key })) };
 }
 /** Jejak kueri halaman ini dalam bentuk OTLP/JSON, untuk dikirim ke proyek pengguna sebagai data pertama. */
 export function ownPayload() {

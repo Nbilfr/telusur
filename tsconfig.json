@@ -4,5 +4,5 @@
     "strict": true, "noUncheckedIndexedAccess": false, "noUnusedLocals": true, "noUnusedParameters": true, "erasableSyntaxOnly": true, "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true, "rewriteRelativeImportExtensions": true, "noEmit": true, "jsx": "react-jsx", "skipLibCheck": true, "resolveJsonModule": true, "types": ["node", "vite/client"]
   },
-  "include": ["src", "test", "simulation", "api", "vite.config.ts"]
+  "include": ["src", "test", "api", "vite.config.ts"]
 }

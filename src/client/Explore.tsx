@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { both, parse, printQuery, type Expr, type Query } from '../engine/language.ts';
-import { rowStart, type Contrast, type Difference, type Heat, type Hit, type Range, type Row, type Table } from '../engine/run.ts';
+import { type Contrast, type Difference, type Heat, type Hit, type Range, type Row, type Table } from '../engine/run.ts';
 import type { Stats } from '../engine/database.ts';
-import { database, type Case, type Source } from './data.ts';
+import { SITES } from '../public.ts';
+import { database, type Source } from './data.ts';
 import { bytes, clock, count, day, duration, percent, SERIES, ticks, value } from './format.ts';
-import { CELL, Heatmap, LEFT } from './Heatmap.tsx';
+import { cellFor, Heatmap, LEFT } from './Heatmap.tsx';
 import { QueryBar } from './QueryBar.tsx';
 import { useWidth, useWork, type Box, type Screen } from './state.ts';
 
@@ -16,24 +17,23 @@ type HeatView = Heat & { stats: Stats };
 const SERIES_MAX = 6, OBVIOUS = new Set(['akar']), SYMPTOMS = new Set(['status', 'pesan', 'http.kode']); // hasil permintaan, jadi bukan penyebab
 
 export function Explore({ source, screen, range, go }: { source: Source; screen: Screen; range: Range; go: (p: Partial<Screen>) => void }) {
-  const q = useMemo((): Query => { try { return parse(screen.q); } catch { return parse(''); } }, [screen.q]), [ref, width] = useWidth<HTMLDivElement>(), cols = Math.max(20, Math.floor((width - LEFT) / CELL)), where = q.where, { box } = screen, zone = source.zone, key = [source, screen.q, range.from, range.to];
+  const q = useMemo((): Query => { try { return parse(screen.q); } catch { return parse(''); } }, [screen.q]), [ref, width] = useWidth<HTMLDivElement>(), cell = cellFor(source.places.reduce((n, p) => n + p.header.n, 0)), cols = Math.max(20, Math.floor((width - LEFT) / cell)), where = q.where, { box } = screen, zone = source.zone, key = [source, screen.q, range.from, range.to];
   const heat = useWork<HeatView>(width ? async (s, p) => database(source, s).heat(where, range, cols, (h) => p({ ...h, stats: { segments: 0, skipped: 0, spans: 0 } })) : null, [...key, cols]);
   const table = useWork<Table & { stats?: Stats; ms?: number }>(async (s, p) => { const t = performance.now(), r = await database(source, s).table(q, range, p); return { ...r, ms: performance.now() - t }; }, key);
   const contrast = useWork<Contrast>(box ? (s) => database(source, s).contrast(where, inBox(box), range, { from: box.t0, to: box.t1 }, OBVIOUS) : null, [...key, box]);
   const hits = useWork<Hit[]>((s) => database(source, s).hits(box ? both(where, inBox(box)) : where, box ? { from: Math.max(range.from, box.t0), to: Math.min(range.to, box.t1) } : range, 40), [...key, box]);
   const narrow = (e: Expr) => go({ q: printQuery({ ...q, where: both(q.where, e) }), box: null });
   const error = heat.error || table.error || contrast.error || hits.error;
-  const openCase = (c: Case) => { const pad = 30 * 60e6, slow = c.id === 'bank' ? 1.6e6 : 9e5, first = c.id === 'android' ? 'rasio(status = galat), hitung(), p95(durasi)' : 'p95(durasi), hitung(), rasio(status = galat)'; go({ q: `akar = true dan nama = "${c.route}" | ${first} oleh ${c.id === 'android' ? 'aplikasi' : c.id === 'bank' ? 'bayar.bank' : 'acara'}`, range: { from: c.from - pad, to: c.to + pad }, box: c.id === 'android' ? { t0: c.from, t1: c.to, d0: 2000, d1: 6300 } : { t0: c.from, t1: c.to, d0: slow, d1: rowStart(72) } }); };
   return <main className="explore">
+    {source.kind === 'umum' && <Sites source={source} range={range} />}
     <QueryBar value={screen.q} places={source.places} onRun={(text) => go({ q: text, box: null })} />
     {error && <p className="alert" role="alert">{error}</p>}
     <div ref={ref} className="strip">
-      <Heatmap heat={heat.value} range={range} width={width} box={box} zone={zone} cases={source.cases} busy={heat.busy} onBox={(b) => go({ box: b && tidy(b) })} onZoom={(r) => go({ range: { from: Math.max(source.from, r.from), to: Math.min(source.to, r.to) }, box: null })} />
+      <Heatmap heat={heat.value} range={range} width={width} box={box} zone={zone} busy={heat.busy} onBox={(b) => go({ box: b && tidy(b) })} />
       <div className="under">
         {box ? <p className="acts"><span>{clock(box.t0, zone)}–{clock(box.t1, zone)}, {duration(box.d0)} – {duration(box.d1)}</span><button onClick={() => go({ range: { from: Math.max(source.from, box.t0), to: Math.min(source.to, box.t1) }, box: null })}>Perbesar waktu</button><button onClick={() => narrow(inBox(box))}>Saring ke pilihan</button><button onClick={() => go({ box: null })}>Lepas</button></p> : <p className="lead">Seret di peta untuk memilih permintaan yang aneh. Telusur mencari apa yang membedakannya.</p>}
         <p className="key" aria-hidden="true"><i /> jarang ke sering <i className="r" /> banyak galat</p>
       </div>
-      {source.cases.length > 0 && !box && <ul className="stories">{source.cases.map((c) => <li key={c.id}><button onClick={() => openCase(c)}><time>{clock(c.from, zone)}</time>{c.title}</button></li>)}</ul>}
     </div>
     <div className={`lower${box ? ' picked' : ''}`}>
       {box && <Differences c={contrast.value} busy={contrast.busy} onKeep={(d, v, not) => narrow(eq(d.field, v, not))} />}
@@ -42,6 +42,13 @@ export function Explore({ source, screen, range, go }: { source: Source; screen:
     </div>
     <p className="cost" role="status">{table.busy ? 'Memindai…' : table.value?.stats ? `${count(table.value.matched)} dari ${count(table.value.scanned)} rentang cocok. ${table.value.stats.segments - table.value.stats.skipped} segmen dibaca, ${table.value.stats.skipped} dilewati, ${Math.round(table.value.ms!)} ms. Data tersimpan ${bytes(source.places.reduce((n, p) => n + p.header.cols.reduce((m, c) => m + c.len, 0), 0))}.` : ''}</p>
   </main>;
+}
+
+/** Situs yang dipantau, dengan jumlah permintaan dan waktu terakhirnya. Angkanya dihitung dari jejak yang sama dengan peta di bawahnya. */
+function Sites({ source, range }: { source: Source; range: Range }) {
+  const seen = useWork(async (s) => { const t = await database(source, s).table(parse('akar = true | hitung(), maks(waktu) oleh layanan'), range); return new Map(t.rows.map((r) => [r.key[0], { n: r.values[0] ?? 0, last: r.values[1] }])); }, [source, range.from, range.to]);
+  return <section className="sites"><h1>Permintaan asli ke empat situs</h1><p className="lead">Buka GOR Cemara atau Selisih di tab lain, lalu kembali ke sini. Permintaan Anda muncul dalam beberapa detik.</p>
+    <ul>{SITES.map((s) => { const v = seen.value?.get(s.service); return <li key={s.service}><a href={s.url} target="_blank" rel="noopener">{s.name}</a><span>{!seen.value ? ' ' : v ? `${count(v.n)} permintaan` : 'belum ada'}{v?.last ? <small>terakhir {day(v.last, source.zone)} {clock(v.last, source.zone)}</small> : <small>tercatat saat {s.when}</small>}</span></li>; })}</ul></section>;
 }
 
 function Differences({ c, busy, onKeep }: { c: Contrast | null; busy: boolean; onKeep: (d: Difference, v: string | null, not: boolean) => void }) {
