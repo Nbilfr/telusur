@@ -4,7 +4,7 @@ A request tracer for small web services. It receives OpenTelemetry traces, draws
 
 https://telusur-ivory.vercel.app (the interface is in Indonesian)
 
-The front page shows real requests to four sites: [GOR Cemara](https://github.com/Nbilfr/gor-cemara), [Selisih](https://github.com/Nbilfr/selisih), [Jangkau](https://github.com/Nbilfr/jangkau) and Telusur itself. They have few visitors, so the map is often sparse. Open GOR Cemara in another tab, come back, and your own visit is on it.
+The front page shows real requests to five sites: [GOR Cemara](https://github.com/Nbilfr/gor-cemara), [Selisih](https://github.com/Nbilfr/selisih), [Jangkau](https://github.com/Nbilfr/jangkau), [Sampai](https://github.com/Nbilfr/sampai) and Telusur itself. They have few visitors, so the map is often sparse. Open GOR Cemara in another tab, come back, and your own visit is on it.
 
 ## Using it
 
@@ -59,7 +59,7 @@ npm start
 
 Open http://localhost:4400. The public page will show your own requests to it. Data is kept in an embedded PostgreSQL (PGlite) under `.data`. To use a PostgreSQL server, set `DATABASE_URL` and run `npm run migrasi`.
 
-On Vercel, connect a PostgreSQL database and list your sites in [`public.ts`](src/public.ts). Each site needs a copy of `telemetry.ts` and the address of your Telusur.
+On Vercel, connect a PostgreSQL database and list your sites in [`public.ts`](src/public.ts). Each Node.js site needs a copy of `telemetry.ts` and the address of your Telusur. Sampai is written in Go and has its own version, [`trace.go`](https://github.com/Nbilfr/sampai/blob/main/internal/trace/trace.go).
 
 ## Tests
 

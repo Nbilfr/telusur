@@ -47,7 +47,7 @@ export function Explore({ source, screen, range, go }: { source: Source; screen:
 /** Situs yang dipantau, dengan jumlah permintaan dan waktu terakhirnya. Angkanya dihitung dari jejak yang sama dengan peta di bawahnya. */
 function Sites({ source, range }: { source: Source; range: Range }) {
   const seen = useWork(async (s) => { const t = await database(source, s).table(parse('akar = true | hitung(), maks(waktu) oleh layanan'), range); return new Map(t.rows.map((r) => [r.key[0], { n: r.values[0] ?? 0, last: r.values[1] }])); }, [source, range.from, range.to]);
-  return <section className="sites"><h1>Permintaan asli ke empat situs</h1><p className="lead">Buka GOR Cemara atau Selisih di tab lain, lalu kembali ke sini. Permintaan Anda muncul dalam beberapa detik.</p>
+  return <section className="sites"><h1>Permintaan asli ke lima situs</h1><p className="lead">Buka GOR Cemara, Selisih, atau Sampai di tab lain, lalu kembali ke sini. Permintaan Anda muncul dalam beberapa detik. Punya aplikasi lain yang sudah online? <a href="/?lihat=sambungkan">Sambungkan di sini</a>.</p>
     <ul>{SITES.map((s) => { const v = seen.value?.get(s.service); return <li key={s.service}><a href={s.url} target="_blank" rel="noopener">{s.name}</a><span>{!seen.value ? ' ' : v ? `${count(v.n)} permintaan` : 'belum ada'}{v?.last ? <small>terakhir {day(v.last, source.zone)} {clock(v.last, source.zone)}</small> : <small>tercatat saat {s.when}</small>}</span></li>; })}</ul></section>;
 }
 
