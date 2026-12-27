@@ -17,3 +17,5 @@ export function ticks(from: number, to: number, max: number, zone?: string) {
   for (let t = Math.ceil((from + off) / step) * step - off; t < to; t += step) out.push(t); return out;
 }
 export const SERIES = ['#008a74', '#d2711a', '#5b57c7', '#7f8c1f', '#b8447f', '#2f7fc4', '#a0541a'];
+/** Pilihan rentang terpendek, dalam menit, yang memuat jejak tertua. Tanpa ini data yang baru beberapa menit tenggelam di peta tiga hari. */
+export function reach(starts: number[], now: number, choices: number[], most: number) { const old = starts.length ? (now - Math.min(...starts)) / 60e6 : Infinity; return choices.find((m) => m >= old && m <= most) ?? most; }

@@ -3,7 +3,7 @@ import type { Range } from '../engine/run.ts';
 import { Connect } from './Connect.tsx';
 import { load as open, type Source } from './data.ts';
 import { Explore } from './Explore.tsx';
-import { clock } from './format.ts';
+import { clock, reach } from './format.ts';
 import { Promises } from './Promises.tsx';
 import { Services } from './Services.tsx';
 import { DEFAULT_QUERY, useScreen, type View } from './state.ts';
@@ -21,7 +21,7 @@ export function App() {
     const again = () => { if (!document.hidden) void load(true); }, t = setTimeout(again, 4000); let late = 0; const back = () => { again(); clearTimeout(late); late = window.setTimeout(again, 4000); };
     document.addEventListener('visibilitychange', back); return () => { clearTimeout(t); clearTimeout(late); document.removeEventListener('visibilitychange', back); };
   }, [where, load]);
-  const last = s.last ?? (where.id ? 360 : 4320), keep = source ? (source.to - source.from) / 60e6 : 0;
+  const last = s.last ?? (where.id ? 360 : source ? reach(source.places.map((p) => p.header.t0), source.to, LAST.map(([m]) => m), 4320) : 4320), keep = source ? (source.to - source.from) / 60e6 : 0;
   const range = useMemo((): Range => { if (s.range) return s.range; if (!source) return { from: 0, to: 1 }; return { from: source.to - last * 60e6, to: source.to }; }, [source, s.range, last]);
   const close = useCallback(() => go({ trace: '' }), [go]), search = (w: string, r?: Range) => go({ view: 'telusuri', trace: '', box: null, q: `${w} | hitung(), p95(durasi), rasio(status = galat) oleh nama`, ...(r ? { range: r } : {}) });
   const whole = !s.range;
