@@ -19,7 +19,7 @@ const SERIES_MAX = 6, OBVIOUS = new Set(['akar']), SYMPTOMS = new Set(['status',
 export function Explore({ source, screen, range, go }: { source: Source; screen: Screen; range: Range; go: (p: Partial<Screen>) => void }) {
   const q = useMemo((): Query => { try { return parse(screen.q); } catch { return parse(''); } }, [screen.q]), [ref, width] = useWidth<HTMLDivElement>(), cell = cellFor(source.places.reduce((n, p) => n + p.header.n, 0)), cols = Math.max(20, Math.floor((width - LEFT) / cell)), where = q.where, { box } = screen, zone = source.zone, key = [source, screen.q, range.from, range.to];
   const heat = useWork<HeatView>(width ? async (s, p) => database(source, s).heat(where, range, cols, (h) => p({ ...h, stats: { segments: 0, skipped: 0, spans: 0 } })) : null, [...key, cols]);
-  const table = useWork<Table & { stats?: Stats; ms?: number }>(async (s, p) => { const t = performance.now(), r = await database(source, s).table(q, range, p); return { ...r, ms: performance.now() - t }; }, key);
+  const table = useWork<Answer & { stats?: Stats; ms?: number }>(async (s, p) => { const t = performance.now(), r = await database(source, s).table(q, range, (v) => p({ ...v, q })); return { ...r, q, ms: performance.now() - t }; }, key);
   const contrast = useWork<Contrast>(box ? (s) => database(source, s).contrast(where, inBox(box), range, { from: box.t0, to: box.t1 }, OBVIOUS) : null, [...key, box]);
   const hits = useWork<Hit[]>((s) => database(source, s).hits(box ? both(where, inBox(box)) : where, box ? { from: Math.max(range.from, box.t0), to: Math.min(range.to, box.t1) } : range, 40), [...key, box]);
   const narrow = (e: Expr) => go({ q: printQuery({ ...q, where: both(q.where, e) }), box: null });
@@ -37,7 +37,7 @@ export function Explore({ source, screen, range, go }: { source: Source; screen:
     </div>
     <div className={`lower${box ? ' picked' : ''}`}>
       {box && <Differences c={contrast.value} busy={contrast.busy} onKeep={(d, v, not) => narrow(eq(d.field, v, not))} />}
-      <Results q={q} t={table.value} busy={table.busy} source={source} range={range} keyed={key} onSort={(i) => go({ q: printQuery({ ...q, order: { i, desc: q.order.i === i ? !q.order.desc : true } }) })} onRow={(r) => { const e = q.by.map((f, i) => eq(f, r.key[i])).reduce<Expr | null>(both, null); if (e) narrow(e); }} />
+      <Results q={q} t={table.value} busy={table.busy} source={source} range={range} keyed={key} onSort={(i) => go({ q: printQuery({ ...q, order: { i, desc: q.order.i === i ? !q.order.desc : true } }) })} onRow={(r) => { const e = table.value!.q.by.map((f, i) => eq(f, r.key[i])).reduce<Expr | null>(both, null); if (e) narrow(e); }} />
       <Slowest hits={hits.value} busy={hits.busy} zone={zone} picked={!!box} onOpen={(trace) => go({ trace })} />
     </div>
     <p className="cost" role="status">{table.busy ? 'Memindai…' : table.value?.stats ? `${count(table.value.matched)} dari ${count(table.value.scanned)} rentang cocok. ${table.value.stats.segments - table.value.stats.skipped} segmen dibaca, ${table.value.stats.skipped} dilewati, ${Math.round(table.value.ms!)} ms. Data tersimpan ${bytes(source.places.reduce((n, p) => n + p.header.cols.reduce((m, c) => m + c.len, 0), 0))}.` : ''}</p>
@@ -66,13 +66,15 @@ function Differences({ c, busy, onKeep }: { c: Contrast | null; busy: boolean; o
 }
 const Bars = ({ a, b }: { a: number; b: number }) => <span className="bars"><i className="in" style={{ width: `${a * 100}%` }} /><i className="out" style={{ width: `${b * 100}%` }} /><em>{percent(a)}</em><em>{percent(b)}</em></span>;
 
-function Results({ q, t, busy, source, range, keyed, onSort, onRow }: { q: Query; t: Table | null; busy: boolean; source: Source; range: Range; keyed: unknown[]; onSort: (i: number) => void; onRow: (r: Row) => void }) {
-  const [agg, setAgg] = useState(0), a = Math.min(agg, q.aggs.length - 1), top = t && !busy ? t.rows.slice(0, SERIES_MAX) : null, ids = top?.map((r) => r.id).join('\u0002');
+/** Hasil lama tetap tampil selama kueri baru dihitung, jadi tiap hasil membawa kueri yang menghasilkannya. */
+type Answer = Table & { q: Query };
+function Results({ q, t, busy, source, range, keyed, onSort, onRow }: { q: Query; t: Answer | null; busy: boolean; source: Source; range: Range; keyed: unknown[]; onSort: (i: number) => void; onRow: (r: Row) => void }) {
+  const [agg, setAgg] = useState(0), a = Math.min(agg, q.aggs.length - 1), top = t && t.q === q && !busy ? t.rows.slice(0, SERIES_MAX) : null, ids = top?.map((r) => r.id).join('\u0002');
   const lines = useWork(top?.length ? async (s) => ({ rows: top, agg: q.aggs[a], v: await database(source, s).series(q, a, top.map((r) => r.id), range, Math.min(72, Math.max(12, Math.round(t!.matched / 25)))) }) : null, [...keyed, a, ids]);
   return <section className="results" aria-busy={busy}><div className="title"><h2>Hasil</h2>{q.aggs.length > 1 && <label>Grafik <select value={a} onChange={(e) => setAgg(+e.target.value)}>{q.aggs.map((x, i) => <option key={i} value={i}>{x.label}</option>)}</select></label>}</div>
     {lines.value && <Lines {...lines.value} range={range} zone={source.zone} />}
-    {t && <div className="scroll" tabIndex={0} role="region" aria-label="Tabel hasil"><table><thead><tr>{q.by.map((b) => <th key={b} scope="col">{b}</th>)}{q.aggs.map((x, i) => <th key={i} scope="col" className="n" aria-sort={q.order.i === i ? (q.order.desc ? 'descending' : 'ascending') : undefined}><button onClick={() => onSort(i)}>{x.label}{q.order.i === i ? (q.order.desc ? ' ↓' : ' ↑') : ''}</button></th>)}</tr></thead>
-      <tbody>{t.rows.map((r, i) => <tr key={r.id}>{r.key.map((k, j) => <td key={j}>{j === 0 ? <button onClick={() => onRow(r)} title="Saring ke baris ini"><i style={{ background: i < SERIES_MAX ? SERIES[i] : 'transparent' }} />{k ?? 'tidak ada'}</button> : k ?? 'tidak ada'}</td>)}{r.values.map((v, j) => <td key={j} className={`n${q.aggs[j].fn === 'ratio' && (v ?? 0) > .05 ? ' err' : ''}`}>{value(q.aggs[j], v)}</td>)}</tr>)}</tbody></table>
+    {t && <div className="scroll" tabIndex={0} role="region" aria-label="Tabel hasil"><table><thead><tr>{t.q.by.map((b) => <th key={b} scope="col">{b}</th>)}{t.q.aggs.map((x, i) => <th key={i} scope="col" className="n" aria-sort={t.q.order.i === i ? (t.q.order.desc ? 'descending' : 'ascending') : undefined}><button onClick={() => onSort(i)}>{x.label}{t.q.order.i === i ? (t.q.order.desc ? ' ↓' : ' ↑') : ''}</button></th>)}</tr></thead>
+      <tbody>{t.rows.map((r, i) => <tr key={r.id}>{r.key.map((k, j) => <td key={j}>{j === 0 ? <button onClick={() => onRow(r)} title="Saring ke baris ini"><i style={{ background: i < SERIES_MAX ? SERIES[i] : 'transparent' }} />{k ?? 'tidak ada'}</button> : k ?? 'tidak ada'}</td>)}{r.values.map((v, j) => <td key={j} className={`n${t.q.aggs[j].fn === 'ratio' && (v ?? 0) > .05 ? ' err' : ''}`}>{value(t.q.aggs[j], v)}</td>)}</tr>)}</tbody></table>
       {!t.rows.length && !busy && <p className="quiet">Tidak ada rentang yang cocok dalam waktu ini.</p>}{t.groups > t.rows.length && <p className="quiet">{count(t.rows.length)} dari {count(t.groups)}{t.cut ? '+' : ''} kelompok. Tambahkan | batas 100 untuk melihat lebih banyak.</p>}</div>}
   </section>;
 }
