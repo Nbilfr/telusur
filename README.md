@@ -6,6 +6,8 @@ https://telusur-ivory.vercel.app (the interface is in Indonesian)
 
 The front page shows real requests to five sites: [GOR Cemara](https://github.com/Nbilfr/gor-cemara), [Selisih](https://github.com/Nbilfr/selisih), [Jangkau](https://github.com/Nbilfr/jangkau), [Sampai](https://github.com/Nbilfr/sampai) and Telusur itself. They have few visitors, so the map is often sparse. Open GOR Cemara in another tab, come back, and your own visit is on it.
 
+![Front page with recent requests to the five sites, plotted by time and duration](docs/telusur.webp)
+
 ## Using it
 
 - **Heatmap.** Time runs across, duration runs up, and failed requests turn red. Drag a box around the odd ones and Telusur compares every attribute inside the box with everything outside it.
